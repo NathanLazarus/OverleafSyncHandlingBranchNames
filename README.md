@@ -106,6 +106,7 @@ The GitHub Action workflow handles:
 - **On push**: Automatically pushes your commits to Overleaf
 - **Hourly**: Automatically pulls collaborator changes from Overleaf to GitHub
 - **Manual**: Can be triggered anytime from Actions tab
+- **Branch compatibility**: Prefers Overleaf's `main` branch and falls back to `master` for legacy projects
 
 ## Sync Behavior
 

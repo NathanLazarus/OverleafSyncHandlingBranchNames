@@ -38,16 +38,43 @@ jobs:
           git config credential.helper store
           echo "https://git:${OVERLEAF_GIT_TOKEN}@git.overleaf.com" > ~/.git-credentials
 
+      - name: Detect Overleaf branch
+        run: |
+          # Newer Overleaf projects use main; legacy projects may still use master.
+          if ! REMOTE_HEADS="$(git ls-remote --heads overleaf)"; then
+            echo "::error::Unable to list Overleaf branches. Check the project ID and Git token."
+            exit 1
+          fi
+
+          has_ref() {
+            printf '%s\n' "$REMOTE_HEADS" |
+              awk -v wanted="$1" '$2 == wanted { found = 1 } END { exit !found }'
+          }
+
+          if has_ref refs/heads/main; then
+            OVERLEAF_BRANCH="main"
+          elif has_ref refs/heads/master; then
+            OVERLEAF_BRANCH="master"
+          else
+            echo "::error::Overleaf exposes neither a 'main' nor a 'master' branch."
+            echo "Available remote refs:"
+            printf '%s\n' "$REMOTE_HEADS"
+            exit 1
+          fi
+
+          echo "OVERLEAF_BRANCH=$OVERLEAF_BRANCH" >> "$GITHUB_ENV"
+          echo "Using Overleaf branch: $OVERLEAF_BRANCH"
+
       - name: Pull from Overleaf (scheduled/manual trigger)
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: |
           # Fetch from Overleaf
-          git fetch overleaf master
+          git fetch overleaf "$OVERLEAF_BRANCH"
 
           # Merge changes from Overleaf (if any)
-          if [ -n "$(git rev-list HEAD..overleaf/master 2>/dev/null)" ]; then
+          if [ -n "$(git rev-list "HEAD..overleaf/${OVERLEAF_BRANCH}")" ]; then
             # Attempt merge
-            if ! git merge overleaf/master -m "Auto-sync from Overleaf [skip ci]" --no-edit --allow-unrelated-histories; then
+            if ! git merge "overleaf/${OVERLEAF_BRANCH}" -m "Auto-sync from Overleaf [skip ci]" --no-edit --allow-unrelated-histories; then
               echo "Merge conflict detected. Committing conflicted state for manual resolution."
 
               # Add all files including those with conflicts
@@ -82,14 +109,14 @@ jobs:
             echo "Push attempt $((RETRY_COUNT + 1)) of $MAX_RETRIES"
 
             # Fetch from Overleaf first
-            git fetch overleaf master
+            git fetch overleaf "$OVERLEAF_BRANCH"
 
             # Check if there are remote changes that need to be merged
-            if [ -n "$(git rev-list HEAD..overleaf/master 2>/dev/null)" ]; then
+            if [ -n "$(git rev-list "HEAD..overleaf/${OVERLEAF_BRANCH}")" ]; then
               echo "Remote changes detected on Overleaf. Attempting to merge before push."
 
               # Try to merge remote changes
-              if ! git merge overleaf/master -m "Auto-merge Overleaf changes before push [skip ci]" --no-edit --allow-unrelated-histories; then
+              if ! git merge "overleaf/${OVERLEAF_BRANCH}" -m "Auto-merge Overleaf changes before push [skip ci]" --no-edit --allow-unrelated-histories; then
                 echo "::warning::Cannot push to Overleaf - merge conflict detected. Run the workflow manually to sync from Overleaf first."
 
                 # Reset to pre-merge state
@@ -103,7 +130,7 @@ jobs:
             fi
 
             # Try to push to Overleaf
-            if git push overleaf HEAD:master; then
+            if git push overleaf "HEAD:${OVERLEAF_BRANCH}"; then
               echo "Successfully pushed to Overleaf"
               exit 0
             else
